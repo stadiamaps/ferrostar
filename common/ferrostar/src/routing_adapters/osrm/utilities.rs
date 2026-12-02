@@ -8,10 +8,10 @@ use std::collections::HashMap;
 ///
 /// Returns a [`ParsingError`] if the annotations are not present or the slice is out of bounds.
 pub(crate) fn get_annotation_slice(
-    annotations: Option<Vec<AnyAnnotationValue>>,
+    annotations: Option<&[AnyAnnotationValue]>,
     start_index: usize,
     end_index: usize,
-) -> Result<Vec<AnyAnnotationValue>, ParsingError> {
+) -> Result<&[AnyAnnotationValue], ParsingError> {
     annotations
         .ok_or(ParsingError::MalformedAnnotations {
             error: "No annotations".to_string(),
@@ -20,7 +20,6 @@ pub(crate) fn get_annotation_slice(
         .ok_or(ParsingError::MalformedAnnotations {
             error: "Annotations slice index out of bounds ({start_index}..{end_index})".to_string(),
         })
-        .map(<[AnyAnnotationValue]>::to_vec)
 }
 
 /// Converts the OSRM-style annotation object consisting of separate arrays
@@ -91,6 +90,20 @@ mod test {
     use serde_json::Map;
 
     use super::*;
+
+    #[test]
+    fn get_annotation_slice_borrows_the_requested_range() {
+        let annotations = zip_annotations(AnyAnnotation {
+            values: HashMap::from([("speed".to_string(), vec![10.into(), 20.into(), 30.into()])]),
+        });
+        let source = Some(annotations.as_slice());
+
+        let slice = get_annotation_slice(source, 1, 3).unwrap();
+        assert!(std::ptr::eq(slice, &annotations[1..3]));
+        assert!(get_annotation_slice(source, 3, 3).unwrap().is_empty());
+        assert!(get_annotation_slice(source, 2, 4).is_err());
+        assert!(get_annotation_slice(None, 0, 0).is_err());
+    }
 
     #[test]
     fn test_zip_annotation() {
