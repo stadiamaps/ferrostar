@@ -33,13 +33,13 @@ class ProgressCentricNotificationTest {
   private var recalculating = false
   private val builder =
       ProgressCentricForegroundNotificationBuilder(
-          context,
-          accentColor = Color.BLUE,
-          durationFormatter = { seconds -> "${seconds.toInt() / 60} min" },
-          progressTracker =
-              Icon.createWithResource(context, FerrostarR.drawable.notification_icon),
-          isCalculatingNewRoute = { recalculating },
-      )
+              context,
+              accentColor = Color.BLUE,
+              durationFormatter = { seconds -> "${seconds.toInt() / 60} min" },
+              progressTracker =
+                  Icon.createWithResource(context, FerrostarR.drawable.notification_icon),
+              isCalculatingNewRoute = { recalculating },
+          )
           .apply { channelId = "ferrostar_navigation" }
   private val location =
       UserLocation(GeographicCoordinate(48.2, 16.37), 0.0, null, Instant.now(), null)

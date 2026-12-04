@@ -35,7 +35,8 @@ class ProgressCentricForegroundNotificationBuilder(
     private val distanceFormatter: DistanceFormatter = LocalizedDistanceFormatter(),
     private val durationFormatter: DurationFormatter = LocalizedDurationFormatter(),
     @ColorInt private val accentColor: Int = context.getColor(R.color.background_color),
-    private val progressTracker: Icon? = Icon.createWithResource(context, R.drawable.navigation_progress_tracker),
+    private val progressTracker: Icon? =
+        Icon.createWithResource(context, R.drawable.navigation_progress_tracker),
     @StringRes private val preparingTitle: Int = R.string.preparing,
     @StringRes private val arrivalTitle: Int = R.string.arrived_title,
     private val isCalculatingNewRoute: () -> Boolean = { false },
@@ -67,10 +68,10 @@ class ProgressCentricForegroundNotificationBuilder(
     extras.putBoolean(NotificationCompat.EXTRA_REQUEST_PROMOTED_ONGOING, true)
     val stopAction =
         Notification.Action.Builder(
-            null,
-            context.getString(R.string.stop_navigation),
-            stopPendingIntent,
-        )
+                null,
+                context.getString(R.string.stop_navigation),
+                stopPendingIntent,
+            )
             .build()
     addAction(stopAction)
     val style = Notification.ProgressStyle()
@@ -92,14 +93,16 @@ class ProgressCentricForegroundNotificationBuilder(
 
     val progress = state.progress
     val duration = durationFormatter.format(progress.durationRemaining)
-    val title = instruction?.text?.takeIf { it.isNotBlank() }
-      ?: context.getString(R.string.progress_notification_active)
-    val summary = context.getString(
-        R.string.progress_notification_summary,
-        estimatedArrivalFormatter.format(progress.estimatedArrivalTime()),
-        duration,
-        distanceFormatter.format(progress.distanceRemaining),
-    )
+    val title =
+        instruction?.text?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.progress_notification_active)
+    val summary =
+        context.getString(
+            R.string.progress_notification_summary,
+            estimatedArrivalFormatter.format(progress.estimatedArrivalTime()),
+            duration,
+            distanceFormatter.format(progress.distanceRemaining),
+        )
     setContentTitle(title).setContentText(summary).setShortCriticalText(duration)
 
     val traveled = state.summary.snappedDistanceTraveled

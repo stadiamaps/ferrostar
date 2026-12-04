@@ -70,7 +70,7 @@ object AppModule {
 
   val mapStyleUrl: String by lazy {
     if (stadiaApiKey != null)
-      "https://tiles.stadiamaps.com/styles/outdoors.json?api_key=$stadiaApiKey"
+        "https://tiles.stadiamaps.com/styles/outdoors.json?api_key=$stadiaApiKey"
     else "https://demotiles.maplibre.org/style.json"
   }
 
@@ -93,14 +93,15 @@ object AppModule {
   }
 
   private val foregroundServiceManager: ForegroundServiceManager by lazy {
-    val notificationBuilder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-      ProgressCentricForegroundNotificationBuilder(
-          context = appContext,
-          isCalculatingNewRoute = { ferrostarCore.isCalculatingNewRoute },
-      )
-    } else {
-      DefaultForegroundNotificationBuilder(appContext)
-    }
+    val notificationBuilder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+          ProgressCentricForegroundNotificationBuilder(
+              context = appContext,
+              isCalculatingNewRoute = { ferrostarCore.isCalculatingNewRoute },
+          )
+        } else {
+          DefaultForegroundNotificationBuilder(appContext)
+        }
     FerrostarForegroundServiceManager(appContext, notificationBuilder)
   }
 
