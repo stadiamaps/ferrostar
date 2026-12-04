@@ -49,7 +49,7 @@ dependencies {
     implementation libs.androidx.compose.material3
 
     implementation project(':core')
-    implementation project(':ui-formatters')
+    api project(':ui-formatters')
     implementation project(':ui-shared')
 
     testImplementation libs.junit

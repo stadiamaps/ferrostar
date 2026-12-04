@@ -1,8 +1,10 @@
 package com.stadiamaps.ferrostar
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import com.stadiamaps.ferrostar.composeui.notification.DefaultForegroundNotificationBuilder
+import com.stadiamaps.ferrostar.composeui.notification.ProgressCentricForegroundNotificationBuilder
 import com.stadiamaps.ferrostar.core.AlternativeRouteProcessor
 import com.stadiamaps.ferrostar.core.AndroidTtsObserver
 import com.stadiamaps.ferrostar.core.CorrectiveAction
@@ -91,7 +93,16 @@ object AppModule {
   }
 
   private val foregroundServiceManager: ForegroundServiceManager by lazy {
-    FerrostarForegroundServiceManager(appContext, DefaultForegroundNotificationBuilder(appContext))
+    val notificationBuilder =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+          ProgressCentricForegroundNotificationBuilder(
+              context = appContext,
+              isCalculatingNewRoute = { ferrostarCore.isCalculatingNewRoute },
+          )
+        } else {
+          DefaultForegroundNotificationBuilder(appContext)
+        }
+    FerrostarForegroundServiceManager(appContext, notificationBuilder)
   }
 
   val ferrostarCore: FerrostarCore by lazy {

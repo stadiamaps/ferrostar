@@ -72,6 +72,35 @@ The demo app shows this using a lazy initializer.
 
 TODO: link the dependency injection example here once we have a doc for that.
 
+### Navigation Live Updates on Android 16+
+
+The optional `ProgressCentricForegroundNotificationBuilder` in `ui-compose` shows the maneuver,
+estimated arrival time, remaining duration and distance, and progress along the current route.
+To request a Live Update, add this permission to the host app's manifest:
+
+```xml
+<uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+```
+
+Select the builder when constructing your service manager:
+
+```kotlin
+val notificationBuilder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+    ProgressCentricForegroundNotificationBuilder(appContext)
+} else {
+    DefaultForegroundNotificationBuilder(appContext)
+}
+val manager = FerrostarForegroundServiceManager(appContext, notificationBuilder)
+```
+
+The default position marker is a white navigation arrow inside a teal circle with a white outline.
+Use `accentColor` to customize the progress bar and `progressTracker` to supply your own icon.
+Pass `progressTracker = null` to use the system marker.
+You can also supply formatters, preparing and arrival titles, and an `isCalculatingNewRoute`
+callback to show indeterminate progress while recalculating.
+The system and user settings determine where a Live Update appears.
+See [Android Live Updates](https://developer.android.com/develop/ui/views/notifications/live-update).
+
 ### Customization
 
 You can provide your own implementation of the `ForegroundNotificationBuilder` to customize the notification the foreground service publishes to users. 
