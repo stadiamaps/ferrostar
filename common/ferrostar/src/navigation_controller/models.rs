@@ -8,7 +8,7 @@ use crate::models::{RouteStep, SpokenInstruction, UserLocation, VisualInstructio
 
 #[cfg(feature = "alloc")]
 use alloc::vec::Vec;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 #[cfg(feature = "wasm-bindgen")]
@@ -56,7 +56,7 @@ impl NavState {
             trip_state: TripState::Complete {
                 user_location,
                 summary: TripSummary {
-                    ended_at: Some(Utc::now()),
+                    ended_at: Some(Timestamp::now()),
                     ..last_summary
                 },
             },
@@ -147,11 +147,11 @@ pub struct TripSummary {
     /// When the trip was started.
     #[cfg_attr(feature = "wasm-bindgen", tsify(type = "Date"))]
     #[serde(alias = "started_at")]
-    pub started_at: DateTime<Utc>,
+    pub started_at: Timestamp,
     /// When the trip was completed or canceled.
     #[cfg_attr(feature = "wasm-bindgen", tsify(type = "Date | null"))]
     #[serde(alias = "ended_at")]
-    pub ended_at: Option<DateTime<Utc>>,
+    pub ended_at: Option<Timestamp>,
 }
 
 impl TripSummary {
@@ -427,5 +427,73 @@ impl From<NavigationControllerConfig> for SerializableNavigationControllerConfig
             route_deviation_tracking: config.route_deviation_tracking,
             snapped_location_course_filtering: config.snapped_location_course_filtering,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+    use serde_json::json;
+
+    fn trip_summary_json(started_at: &str, ended_at: Option<&str>) -> serde_json::Value {
+        json!({
+            "distanceTraveled": 12.5,
+            "snappedDistanceTraveled": 12.0,
+            "startedAt": started_at,
+            "endedAt": ended_at,
+        })
+    }
+
+    /// Recordings and cached sessions written by older releases must stay readable.
+    /// Those releases wrote UTC timestamps with zero, three, six, or nine fractional digits.
+    #[rstest]
+    #[case::whole_seconds("2024-01-02T03:04:05Z", 1_704_164_645_000)]
+    #[case::milliseconds("2024-01-02T03:04:05.120Z", 1_704_164_645_120)]
+    #[case::microseconds("2024-01-02T03:04:05.123400Z", 1_704_164_645_123)]
+    #[case::nanoseconds("2024-01-02T03:04:05.123456789Z", 1_704_164_645_123)]
+    // Not written by Ferrostar, but valid RFC 3339 that other producers may send.
+    #[case::numeric_utc_offset("2024-01-02T03:04:05+00:00", 1_704_164_645_000)]
+    #[case::non_utc_offset("2024-01-02T05:04:05+02:00", 1_704_164_645_000)]
+    fn trip_summary_reads_rfc_3339_timestamps(#[case] input: &str, #[case] expected_millis: i64) {
+        let summary: TripSummary =
+            serde_json::from_value(trip_summary_json(input, Some(input))).unwrap();
+
+        assert_eq!(summary.started_at.as_millisecond(), expected_millis);
+        assert_eq!(
+            summary.ended_at.map(Timestamp::as_millisecond),
+            Some(expected_millis)
+        );
+    }
+
+    #[test]
+    fn trip_summary_rejects_timestamp_without_offset() {
+        let result =
+            serde_json::from_value::<TripSummary>(trip_summary_json("2024-01-02T03:04:05", None));
+
+        assert!(result.is_err());
+    }
+
+    /// Pins the wire format: RFC 3339 in UTC (`Z`), with only the significant fractional digits.
+    #[rstest]
+    #[case::whole_seconds(1_704_164_645_000_000_000, "2024-01-02T03:04:05Z")]
+    #[case::milliseconds(1_704_164_645_120_000_000, "2024-01-02T03:04:05.12Z")]
+    #[case::nanoseconds(1_704_164_645_123_456_789, "2024-01-02T03:04:05.123456789Z")]
+    fn trip_summary_writes_rfc_3339_utc_timestamps(#[case] nanos: i128, #[case] expected: &str) {
+        let timestamp = Timestamp::from_nanosecond(nanos).unwrap();
+        let summary = TripSummary {
+            distance_traveled: 12.5,
+            snapped_distance_traveled: 12.0,
+            started_at: timestamp,
+            ended_at: None,
+        };
+
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(value, trip_summary_json(expected, None));
+
+        // The written form must read back as the same instant.
+        let round_tripped: TripSummary = serde_json::from_value(value).unwrap();
+        assert_eq!(round_tripped.started_at, timestamp);
+        assert_eq!(round_tripped.ended_at, None);
     }
 }
