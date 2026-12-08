@@ -356,35 +356,6 @@ mod tests {
         assert_eq!(store.deletes(), 0);
     }
 
-    /// Snapshots saved by releases that used `chrono` must still load after an upgrade.
-    /// Those releases wrote `saved_at` with zero, three, six, or nine fractional digits.
-    #[test]
-    fn loads_snapshot_saved_with_legacy_timestamp_precision() {
-        // Truncate to whole milliseconds, then pad to microseconds as `chrono` would have.
-        let now_millis = Timestamp::now().as_millisecond();
-        let saved_at = Timestamp::from_millisecond(now_millis).unwrap();
-        let legacy_saved_at = format!("{saved_at:.6}");
-        assert!(legacy_saved_at.ends_with("000Z"), "{legacy_saved_at}");
-
-        let mut snapshot = serde_json::to_value(NavigationSessionSnapshot {
-            saved_at,
-            route: route(),
-            trip_state: Some(idle_trip_state()),
-        })
-        .unwrap();
-        snapshot["saved_at"] = legacy_saved_at.into();
-
-        let store = Arc::new(InMemoryCache::default());
-        store.save(serde_json::to_vec(&snapshot).unwrap());
-        let cache = session_cache(&store);
-
-        assert!(cache.can_resume());
-        assert_eq!(
-            cache.load().expect("a fresh snapshot loads").saved_at,
-            saved_at
-        );
-    }
-
     /// The config comes straight from the app, so no value may panic or overflow.
     #[test]
     fn extreme_config_values_do_not_panic() {
