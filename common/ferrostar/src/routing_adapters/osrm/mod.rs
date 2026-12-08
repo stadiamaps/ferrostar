@@ -170,7 +170,8 @@ impl Route {
                         let end_index = start_index + step_index_len;
 
                         let annotation_slice =
-                            get_annotation_slice(annotations.clone(), start_index, end_index).ok();
+                            get_annotation_slice(annotations.as_deref(), start_index, end_index)
+                                .ok();
 
                         let relevant_incidents_slice = incident_items
                             .iter()
@@ -248,7 +249,7 @@ impl RouteStep {
     fn from_osrm_and_geom(
         value: &OsrmRouteStep,
         geometry: Vec<GeographicCoordinate>,
-        annotations: Option<Vec<AnyAnnotationValue>>,
+        annotations: Option<&[AnyAnnotationValue]>,
         incidents: Vec<Incident>,
     ) -> Self {
         let visual_instructions = value
@@ -316,8 +317,8 @@ impl RouteStep {
         // Convert the annotations to a vector of json strings.
         // This allows us to safely pass the RouteStep through the FFI boundary.
         // The host platform can then parse an arbitrary annotation object.
-        let annotations_as_strings: Option<Vec<String>> = annotations.map(|annotations_vec| {
-            annotations_vec
+        let annotations_as_strings: Option<Vec<String>> = annotations.map(|annotations| {
+            annotations
                 .iter()
                 .map(|annotation| serde_json::to_string(annotation).unwrap())
                 .collect()
