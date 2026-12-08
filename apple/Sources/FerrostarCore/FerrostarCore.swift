@@ -415,7 +415,7 @@ public protocol FerrostarCoreDelegate: AnyObject {
         }
 
         let newState = session.advanceToNextStep(state: state)
-        update(newState, location: lastLocation)
+        update(newState, location: lastLocation, isManualAdvance: true)
     }
 
     // TODO: Ability to pause without totally stopping and clearing state
@@ -440,7 +440,7 @@ public protocol FerrostarCoreDelegate: AnyObject {
     /// Internal state update.
     ///
     /// You should call this rather than setting properties directly
-    private func update(_ state: NavState, location: UserLocation) {
+    private func update(_ state: NavState, location: UserLocation, isManualAdvance: Bool = false) {
         let sessionID = navigationSessionID
         DispatchQueue.main.async {
             guard sessionID == self.navigationSessionID else {
@@ -471,7 +471,10 @@ public protocol FerrostarCoreDelegate: AnyObject {
                     // No action
                     break
                 case let .deviation(kind: kind):
-                    guard !self.routeRequestInFlight, // We can't have a request in flight already
+                    // A manual skip republishes the cached fix against the new step.
+                    // Wait for a location update before acting on its deviation.
+                    guard !isManualAdvance,
+                          !self.routeRequestInFlight, // We can't have a request in flight already
                           // Ensure a minimum cool down before a new route fetch
                           self.lastAutomaticRecalculation?.timeIntervalSinceNow ?? -TimeInterval
                               .greatestFiniteMagnitude < -self

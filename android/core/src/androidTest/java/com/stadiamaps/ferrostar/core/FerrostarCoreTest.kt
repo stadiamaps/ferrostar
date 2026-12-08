@@ -1,6 +1,8 @@
 package com.stadiamaps.ferrostar.core
 
+import android.location.Location
 import com.stadiamaps.ferrostar.core.http.OkHttpClientProvider.Companion.toOkHttpClientProvider
+import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
 import com.stadiamaps.ferrostar.core.location.SimulatedLocationProvider
 import com.stadiamaps.ferrostar.core.service.ForegroundServiceManager
 import io.mockk.every
@@ -10,7 +12,12 @@ import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.mock.MediaTypes
@@ -509,6 +516,96 @@ class FerrostarCoreTest {
     // but was ultimately unsuccessful. I verified this works fine in a debugger and real app,
     // but the test scope is different.
     //        assert(processor.called)
+  }
+
+  @Test
+  fun manualAdvancePublishesDeviationWithoutRequestingCorrection() = runBlocking {
+    val geometry = listOf(0.0, 0.001, 0.002, 0.003).map { GeographicCoordinate(0.0, it) }
+    val steps =
+        geometry.zipWithNext { start, end ->
+          mockRoute.steps.single().copy(geometry = listOf(start, end), distance = 111.0)
+        }
+    val route =
+        mockRoute.copy(
+            geometry = geometry,
+            bbox = BoundingBox(sw = geometry.first(), ne = geometry.last()),
+            distance = 333.0,
+            waypoints = listOf(geometry.first(), geometry.last()).map {
+              Waypoint(coordinate = it, kind = WaypointKind.BREAK)
+            },
+            steps = steps,
+        )
+    val fixes = MutableSharedFlow<Location>(replay = 1)
+    val locationProvider =
+        object : NavigationLocationProviding {
+          override suspend fun lastLocation(): Location? = null
+
+          override fun locationUpdates(intervalMillis: Long) = fixes
+        }
+    val core =
+        FerrostarCore(
+            routeAdapter =
+                RouteAdapter(MockGetRouteRequestGenerator(), MockRouteResponseParser(listOf(route))),
+            httpClient = OkHttpClient.Builder().build().toOkHttpClientProvider(),
+            locationProvider = locationProvider,
+            navigationControllerConfig =
+                NavigationControllerConfig(
+                    WaypointAdvanceMode.WaypointWithinRange(100.0),
+                    stepAdvanceManual(),
+                    stepAdvanceManual(),
+                    RouteDeviationTracking.StaticThreshold(20u, 30.0),
+                    CourseFiltering.RAW,
+                ),
+        )
+    val corrections = AtomicInteger()
+    core.deviationHandler = RouteDeviationHandler { _, _, _ ->
+      corrections.incrementAndGet()
+      CorrectiveAction.DoNothing
+    }
+
+    val initialCoordinate = GeographicCoordinate(0.0, 0.0005)
+    fun locationFix(timeMillis: Long) =
+        Location("test").apply {
+          latitude = initialCoordinate.lat
+          longitude = initialCoordinate.lng
+          accuracy = 5.0f
+          time = timeMillis
+        }
+
+    suspend fun deliverFix(timeMillis: Long): TripState.Navigating {
+      fixes.emit(locationFix(timeMillis))
+      val state =
+          withTimeout(5_000) {
+            core.state.first {
+              val fix = (it.tripState as? TripState.Navigating)?.userLocation
+              fix != null &&
+                  fix.coordinates == initialCoordinate &&
+                  fix.timestamp == Instant.ofEpochMilli(timeMillis)
+            }
+          }
+      return state.tripState as TripState.Navigating
+    }
+
+    core.startNavigation(route)
+    try {
+      val timeMillis = System.currentTimeMillis()
+      assertEquals(RouteDeviation.NoDeviation, deliverFix(timeMillis).deviation)
+      for (step in steps.drop(1)) {
+        core.advanceToNextStep()
+        val trip = core.state.value.tripState as TripState.Navigating
+        assertEquals(step, trip.remainingSteps.first())
+        assertTrue(
+            (trip.deviation as? RouteDeviation.Deviation)?.kind is DeviationKind.CompletelyOffRoute
+        )
+        assertEquals(0, corrections.get())
+      }
+
+      // A real update at the same coordinate can still request correction.
+      deliverFix(timeMillis + 1_000)
+      assertEquals(1, corrections.get())
+    } finally {
+      core.stopNavigation()
+    }
   }
 
   // NOTE: This test mirrors the Kotlin code sample in guide/src/session-recording.md.
