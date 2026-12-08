@@ -16,7 +16,7 @@ if useLocalFramework {
         path: "./common/target/ios/libferrostar-rs.xcframework"
     )
 } else {
-    let releaseTag = "0.60.0"
+    let releaseTag = "0.61.0"
     let releaseChecksum = "89ac126110f56ad3e12d51fe3dd0c2ee2ce177e1ce8e8da7ea41e808a0ecae0d"
     binaryTarget = .binaryTarget(
         name: "ferrostarFFI",
