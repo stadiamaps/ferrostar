@@ -21,4 +21,7 @@
 
     <string name="speed">Speed</string>
     <string name="limit">Limit</string>
+    <string name="progress_notification_recalculating">Recalculating route</string>
+    <string name="progress_notification_active">Navigation in progress</string>
+    <string name="progress_notification_summary">Arrival %1$s • %2$s • %3$s</string>
 </resources>

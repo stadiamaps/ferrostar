@@ -20,4 +20,7 @@
     <string name="route_overview">Routenübersicht</string>
     <string name="speed">Tempo</string>
     <string name="limit">Limit</string>
+    <string name="progress_notification_recalculating">Route wird neu berechnet</string>
+    <string name="progress_notification_active">Navigation läuft</string>
+    <string name="progress_notification_summary">Ankunft %1$s • %2$s • %3$s</string>
 </resources>
