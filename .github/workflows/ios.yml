@@ -20,10 +20,12 @@ jobs:
       with:
         tool: just
 
-    - name: Upgrade SwiftFormat
+    - name: Install SwiftFormat
       run: |
-        brew update
-        brew upgrade swiftformat
+        brew install mint
+        mint bootstrap --link
+        echo "$HOME/.mint/bin" >> "$GITHUB_PATH"
+        export PATH="$HOME/.mint/bin:$PATH"
         swiftformat --version
 
     - name: Check format
