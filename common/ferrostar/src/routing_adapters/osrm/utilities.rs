@@ -8,10 +8,10 @@ use std::collections::HashMap;
 ///
 /// Returns a [`ParsingError`] if the annotations are not present or the slice is out of bounds.
 pub(crate) fn get_annotation_slice(
-    annotations: Option<Vec<AnyAnnotationValue>>,
+    annotations: Option<&[AnyAnnotationValue]>,
     start_index: usize,
     end_index: usize,
-) -> Result<Vec<AnyAnnotationValue>, ParsingError> {
+) -> Result<&[AnyAnnotationValue], ParsingError> {
     annotations
         .ok_or(ParsingError::MalformedAnnotations {
             error: "No annotations".to_string(),
@@ -20,7 +20,6 @@ pub(crate) fn get_annotation_slice(
         .ok_or(ParsingError::MalformedAnnotations {
             error: "Annotations slice index out of bounds ({start_index}..{end_index})".to_string(),
         })
-        .map(<[AnyAnnotationValue]>::to_vec)
 }
 
 /// Converts the OSRM-style annotation object consisting of separate arrays
