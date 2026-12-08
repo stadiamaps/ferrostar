@@ -20,8 +20,7 @@ if useLocalFramework {
     let releaseChecksum = "89ac126110f56ad3e12d51fe3dd0c2ee2ce177e1ce8e8da7ea41e808a0ecae0d"
     binaryTarget = .binaryTarget(
         name: "ferrostarFFI",
-        url:
-        "https://github.com/stadiamaps/ferrostar/releases/download/\(releaseTag)/libferrostar-rs.xcframework.zip",
+        url: "https://github.com/stadiamaps/ferrostar/releases/download/\(releaseTag)/libferrostar-rs.xcframework.zip",
         checksum: releaseChecksum
     )
 }
