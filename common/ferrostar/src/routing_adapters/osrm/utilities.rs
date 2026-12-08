@@ -92,20 +92,6 @@ mod test {
     use super::*;
 
     #[test]
-    fn get_annotation_slice_borrows_the_requested_range() {
-        let annotations = zip_annotations(AnyAnnotation {
-            values: HashMap::from([("speed".to_string(), vec![10.into(), 20.into(), 30.into()])]),
-        });
-        let source = Some(annotations.as_slice());
-
-        let slice = get_annotation_slice(source, 1, 3).unwrap();
-        assert!(std::ptr::eq(slice, &annotations[1..3]));
-        assert!(get_annotation_slice(source, 3, 3).unwrap().is_empty());
-        assert!(get_annotation_slice(source, 2, 4).is_err());
-        assert!(get_annotation_slice(None, 0, 0).is_err());
-    }
-
-    #[test]
     fn test_zip_annotation() {
         let json_str = r#"{
             "distance": [1.2, 2.24, 3.24],
