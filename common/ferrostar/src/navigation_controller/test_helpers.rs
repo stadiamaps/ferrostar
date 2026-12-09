@@ -13,9 +13,9 @@ use crate::navigation_controller::step_advance::StepAdvanceCondition;
 use crate::navigation_controller::step_advance::conditions::DistanceToEndOfStepCondition;
 #[cfg(feature = "alloc")]
 use alloc::string::ToString;
-use chrono::{DateTime, Utc};
 use geo::{BoundingRect, Coord, Distance, Haversine, LineString, Point, point};
 use insta::{Settings, dynamic_redaction};
+use jiff::Timestamp;
 
 pub fn get_test_navigation_controller_config(
     step_advance_condition: Arc<dyn StepAdvanceCondition>,
@@ -170,14 +170,14 @@ fn create_timestamp_redaction()
         if value.is_nil() {
             "[none]"
         } else if let Some(timestamp_str) = value.as_str() {
-            match timestamp_str.parse::<DateTime<Utc>>() {
+            match timestamp_str.parse::<Timestamp>() {
                 Ok(_) => "[timestamp]",
                 Err(_) => "[invalid-timestamp]",
             }
         } else if let Some(timestamp_num) = value.as_i64() {
-            match DateTime::<Utc>::from_timestamp_millis(timestamp_num) {
-                Some(_) => "[timestamp]",
-                None => "[invalid-timestamp]",
+            match Timestamp::from_millisecond(timestamp_num) {
+                Ok(_) => "[timestamp]",
+                Err(_) => "[invalid-timestamp]",
             }
         } else {
             "[unexpected-value]"
@@ -289,7 +289,7 @@ pub fn get_navigating_trip_state(
         summary: TripSummary {
             distance_traveled: 0.0,
             snapped_distance_traveled: 0.0,
-            started_at: Utc::now(),
+            started_at: Timestamp::now(),
             ended_at: None,
         },
         visual_instruction: None,

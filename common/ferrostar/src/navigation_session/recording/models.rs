@@ -1,4 +1,4 @@
-use chrono::Utc;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -33,7 +33,7 @@ impl NavigationRecordingMetadata {
     pub fn new(config: NavigationControllerConfig, initial_route: Route) -> Self {
         Self {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            initial_timestamp: Utc::now().timestamp_millis(),
+            initial_timestamp: Timestamp::now().as_millisecond(),
             config: SerializableNavigationControllerConfig::from(config),
             initial_route,
         }
@@ -108,7 +108,7 @@ pub struct NavigationRecordingEvent {
 impl NavigationRecordingEvent {
     pub fn new(event_data: NavigationRecordingEventData) -> Self {
         Self {
-            timestamp: Utc::now().timestamp_millis(),
+            timestamp: Timestamp::now().as_millisecond(),
             event_data,
         }
     }
