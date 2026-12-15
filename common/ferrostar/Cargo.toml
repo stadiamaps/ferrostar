@@ -22,6 +22,7 @@ default = ["std", "uniffi"]
 wasm_js = [
     "std",
     "getrandom/wasm_js",
+    "jiff/js",
     "serde-wasm-bindgen",
     "tsify",
     "wasm-bindgen",
@@ -30,8 +31,9 @@ wasm_js = [
 ]
 
 [dependencies]
-chrono = { version = "0.4.44", features = ["serde"] }
 geo = "0.33.1"
+# Only UTC instants are needed, so the time zone database features are left off.
+jiff = { version = "1.1.0", default-features = false, features = ["std", "serde"] }
 polyline = "0.11.0"
 rand = "0.10.1"
 serde = { version = "1.0.219", features = ["derive"] }

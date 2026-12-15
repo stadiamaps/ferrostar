@@ -24,8 +24,8 @@ use crate::{
     },
     navigation_session::{NavigationObserver, NavigationSession, recording::NavigationRecorder},
 };
-use chrono::Utc;
 use geo::geometry::LineString;
+use jiff::Timestamp;
 use models::{NavState, NavigationControllerConfig, StepAdvanceStatus, TripState};
 use std::clone::Clone;
 use std::ops::ControlFlow;
@@ -106,7 +106,7 @@ impl Navigator for NavigationController {
         let initial_summary = TripSummary {
             distance_traveled: 0.0,
             snapped_distance_traveled: 0.0,
-            started_at: Utc::now(),
+            started_at: Timestamp::now(),
             ended_at: None,
         };
 

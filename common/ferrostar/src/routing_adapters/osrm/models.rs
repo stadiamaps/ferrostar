@@ -8,7 +8,7 @@ use crate::models::{
     BlockedLane, Congestion, Impact, IncidentType, ManeuverModifier, ManeuverType,
 };
 use alloc::{string::String, vec::Vec};
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 #[cfg(feature = "alloc")]
@@ -96,9 +96,9 @@ pub struct MapboxOsrmIncident {
     pub incident_type: IncidentType,
     pub description: Option<String>,
     pub long_description: Option<String>,
-    pub creation_time: Option<DateTime<Utc>>,
-    pub start_time: Option<DateTime<Utc>>,
-    pub end_time: Option<DateTime<Utc>>,
+    pub creation_time: Option<Timestamp>,
+    pub start_time: Option<Timestamp>,
+    pub end_time: Option<Timestamp>,
     pub impact: Option<Impact>,
     #[serde(default)]
     pub lanes_blocked: Vec<BlockedLane>,

@@ -24,7 +24,7 @@ use web_time::SystemTime;
 #[cfg(feature = "wasm-bindgen")]
 use tsify::Tsify;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -640,15 +640,15 @@ pub struct Incident {
     /// NB: This can change throughout the life of the incident.
     #[cfg_attr(feature = "wasm-bindgen", tsify(type = "Date | null"))]
     #[serde(alias = "creation_time")]
-    pub creation_time: Option<DateTime<Utc>>,
+    pub creation_time: Option<Timestamp>,
     /// The time at which the incident started or is expected to start (ex: planned closure).
     #[cfg_attr(feature = "wasm-bindgen", tsify(type = "Date | null"))]
     #[serde(alias = "start_time")]
-    pub start_time: Option<DateTime<Utc>>,
+    pub start_time: Option<Timestamp>,
     /// The time at which the incident ended or is expected to end.
     #[cfg_attr(feature = "wasm-bindgen", tsify(type = "Date | null"))]
     #[serde(alias = "end_time")]
-    pub end_time: Option<DateTime<Utc>>,
+    pub end_time: Option<Timestamp>,
     /// The level of impact to traffic.
     pub impact: Option<Impact>,
     /// Lanes which are blocked by the incident.

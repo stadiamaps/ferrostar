@@ -2,7 +2,7 @@
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "uniffi")]
-use chrono::{Duration, Utc};
+use jiff::{SignedDuration, Timestamp};
 
 #[cfg(feature = "uniffi")]
 use crate::{
@@ -109,8 +109,8 @@ impl NavigationObserver for NavigationSessionCache {
             .ok()
             .and_then(|record| {
                 record.as_ref().map(|record| {
-                    let elapsed = Utc::now() - record.saved_at;
-                    let interval = Duration::seconds(self.config.cache_interval_seconds);
+                    let elapsed = Timestamp::now().duration_since(record.saved_at);
+                    let interval = SignedDuration::from_secs(self.config.cache_interval_seconds);
                     elapsed > interval
                 })
             })
@@ -126,7 +126,7 @@ impl NavigationObserver for NavigationSessionCache {
     fn on_route_available(&self, route: Route) {
         if let Ok(mut record) = self.current_record.lock() {
             *record = Some(NavigationSessionSnapshot {
-                saved_at: Utc::now(),
+                saved_at: Timestamp::now(),
                 route: route.clone(),
                 trip_state: None,
             });
@@ -146,8 +146,8 @@ impl NavigationSessionCache {
             return StoredSnapshot::Undecodable;
         };
 
-        let age = Utc::now() - record.saved_at;
-        if age > Duration::seconds(self.config.max_age_seconds) {
+        let age = Timestamp::now().duration_since(record.saved_at);
+        if age > SignedDuration::from_secs(self.config.max_age_seconds) {
             StoredSnapshot::Stale
         } else {
             StoredSnapshot::Fresh(record)
@@ -165,7 +165,7 @@ impl NavigationSessionCache {
             .ok()
             .and_then(|mut record| {
                 record.as_mut().map(|record| {
-                    record.saved_at = Utc::now();
+                    record.saved_at = Timestamp::now();
                     record.trip_state = Some(state.trip_state());
                     record.clone() // Clone for serialization
                 })
@@ -241,9 +241,9 @@ mod tests {
         cache.on_get_initial_state(NavState::idle(None));
     }
 
-    fn store_snapshot(store: &InMemoryCache, age: Duration, trip_state: Option<TripState>) {
+    fn store_snapshot(store: &InMemoryCache, age: SignedDuration, trip_state: Option<TripState>) {
         let snapshot = NavigationSessionSnapshot {
-            saved_at: Utc::now() - age,
+            saved_at: Timestamp::now() - age,
             route: route(),
             trip_state,
         };
@@ -303,7 +303,7 @@ mod tests {
         let store = Arc::new(InMemoryCache::default());
         store_snapshot(
             &store,
-            Duration::seconds(MAX_AGE_SECONDS + 60),
+            SignedDuration::from_secs(MAX_AGE_SECONDS + 60),
             Some(idle_trip_state()),
         );
         let cache = session_cache(&store);
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn snapshot_without_trip_state_cannot_resume() {
         let store = Arc::new(InMemoryCache::default());
-        store_snapshot(&store, Duration::zero(), None);
+        store_snapshot(&store, SignedDuration::ZERO, None);
         let cache = session_cache(&store);
 
         assert!(!cache.can_resume());
@@ -348,12 +348,42 @@ mod tests {
     #[test]
     fn load_keeps_a_fresh_snapshot() {
         let store = Arc::new(InMemoryCache::default());
-        store_snapshot(&store, Duration::zero(), Some(idle_trip_state()));
+        store_snapshot(&store, SignedDuration::ZERO, Some(idle_trip_state()));
         let cache = session_cache(&store);
 
         assert!(cache.load().is_some());
         assert!(cache.can_resume());
         assert_eq!(store.deletes(), 0);
+    }
+
+    /// The config comes straight from the app, so no value may panic or overflow.
+    #[test]
+    fn extreme_config_values_do_not_panic() {
+        for (max_age_seconds, expect_fresh) in [(i64::MAX, true), (i64::MIN, false)] {
+            let store = Arc::new(InMemoryCache::default());
+            store_snapshot(&store, SignedDuration::ZERO, Some(idle_trip_state()));
+            let cache = NavigationSessionCache::new(
+                NavigationCachingConfig {
+                    cache_interval_seconds: max_age_seconds,
+                    max_age_seconds,
+                },
+                store.clone(),
+            );
+
+            assert_eq!(cache.can_resume(), expect_fresh);
+
+            start_session(&cache);
+            cache.on_user_location_update(
+                UserLocation {
+                    coordinates: crate::models::GeographicCoordinate { lat: 0.0, lng: 0.0 },
+                    horizontal_accuracy: 0.0,
+                    course_over_ground: None,
+                    timestamp: std::time::SystemTime::now(),
+                    speed: None,
+                },
+                NavState::idle(None),
+            );
+        }
     }
 
     proptest! {
@@ -371,7 +401,7 @@ mod tests {
             let store = Arc::new(InMemoryCache::default());
             store_snapshot(
                 &store,
-                Duration::seconds(age_seconds),
+                SignedDuration::from_secs(age_seconds),
                 has_trip_state.then(idle_trip_state),
             );
             let cache = session_cache(&store);

@@ -70,7 +70,7 @@ mod uniffi_deps {
         },
         valhalla::ValhallaHttpRequestGenerator,
     };
-    pub use chrono::{DateTime, Utc};
+    pub use jiff::Timestamp;
     pub use std::{str::FromStr, sync::Arc};
     pub use uniffi::deps::anyhow::anyhow;
     pub use uuid::Uuid;
@@ -93,18 +93,19 @@ uniffi::custom_type!(Uuid, String, {
     }
 });
 
-// Silliness to keep the macro happy; TODO: open a ticket
+// The alias gives the custom type its name in the generated bindings,
+// which the `custom_types` sections of `uniffi.toml` refer to.
 #[cfg(feature = "uniffi")]
-type UtcDateTime = DateTime<Utc>;
+type UtcDateTime = Timestamp;
 
 #[cfg(feature = "uniffi")]
 uniffi::custom_type!(UtcDateTime, i64, {
     remote,
     try_lift: |val| {
-        DateTime::<Utc>::from_timestamp_millis(val).ok_or(anyhow!("Timestamp {val} out of range"))
+        Timestamp::from_millisecond(val).map_err(|_| anyhow!("Timestamp {val} out of range"))
     },
     lower: |obj| {
-        obj.timestamp_millis()
+        obj.as_millisecond()
     }
 });
 //
@@ -177,4 +178,40 @@ fn create_route_from_osrm_route(
 ) -> Result<Route, ParsingError> {
     let route: OsrmRoute = serde_json::from_slice(route_data)?;
     Route::from_osrm_with_standard_waypoints(&route, waypoints, polyline_precision)
+}
+
+#[cfg(all(test, feature = "uniffi"))]
+mod tests {
+    use super::*;
+    use rstest::rstest;
+    use uniffi::{Lift, Lower};
+
+    /// Timestamps cross the FFI boundary as milliseconds since the Unix epoch.
+    #[rstest]
+    #[case::epoch(0)]
+    #[case::recent(1_704_164_645_120)]
+    #[case::before_epoch(-1_704_164_645_120)]
+    #[case::min(Timestamp::MIN.as_millisecond())]
+    #[case::max(Timestamp::MAX.as_millisecond())]
+    fn utc_date_time_round_trips_epoch_milliseconds(#[case] millis: i64) {
+        let lifted = <UtcDateTime as Lift<UniFfiTag>>::try_lift(millis).unwrap();
+
+        assert_eq!(lifted, Timestamp::from_millisecond(millis).unwrap());
+        assert_eq!(<UtcDateTime as Lower<UniFfiTag>>::lower(lifted), millis);
+    }
+
+    #[rstest]
+    #[case::below_min(Timestamp::MIN.as_millisecond() - 1)]
+    #[case::above_max(Timestamp::MAX.as_millisecond() + 1)]
+    #[case::i64_min(i64::MIN)]
+    #[case::i64_max(i64::MAX)]
+    fn utc_date_time_rejects_out_of_range_milliseconds(#[case] millis: i64) {
+        let error = <UtcDateTime as Lift<UniFfiTag>>::try_lift(millis).unwrap_err();
+
+        // UniFFI wraps our error with context about the failed lift.
+        assert_eq!(
+            error.root_cause().to_string(),
+            format!("Timestamp {millis} out of range")
+        );
+    }
 }
