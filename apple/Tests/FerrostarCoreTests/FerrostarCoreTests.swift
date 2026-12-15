@@ -461,6 +461,96 @@ final class FerrostarCoreTests: XCTestCase {
         XCTAssert(core.state?.isCalculatingNewRoute == false, "Expected to no longer be calculating a new route")
     }
 
+    @MainActor
+    func testManualAdvancePublishesDeviationWithoutRequestingCorrection() async throws {
+        final class DeviationDelegate: FerrostarCoreDelegate {
+            var corrections = 0
+
+            func core(_: FerrostarCore, didStartWith _: Route) {}
+
+            func core(
+                _: FerrostarCore,
+                correctiveActionForDeviation _: DeviationKind,
+                remainingWaypoints _: [Waypoint]
+            ) -> CorrectiveAction {
+                corrections += 1
+                return .doNothing
+            }
+
+            func core(_: FerrostarCore, loadedAlternateRoutes _: [Route]) {}
+        }
+
+        // State updates are queued on main, so enqueue a barrier after each input.
+        func waitForStateUpdate() async {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
+        let geometry = [0.0, 0.001, 0.002, 0.003].map { GeographicCoordinate(lat: 0, lng: $0) }
+        let steps = zip(geometry, geometry.dropFirst()).map { segment in
+            var step = mockRoute.steps[0]
+            step.geometry = [segment.0, segment.1]
+            step.distance = 111
+            return step
+        }
+        let route = Route(
+            geometry: geometry,
+            bbox: BoundingBox(sw: geometry[0], ne: geometry[3]),
+            distance: 333,
+            waypoints: [geometry[0], geometry[3]].map { Waypoint(coordinate: $0, kind: .break) },
+            steps: steps
+        )
+        let firstFix = UserLocation(
+            coordinates: GeographicCoordinate(lat: 0, lng: 0.0005),
+            horizontalAccuracy: 5,
+            courseOverGround: nil,
+            timestamp: Date(),
+            speed: nil
+        )
+        let locationProvider = SimulatedLocationProvider()
+        let core = FerrostarCore(
+            routeAdapter: mockGETRouteAdapter,
+            locationProvider: locationProvider,
+            navigationControllerConfig: .init(
+                waypointAdvance: .waypointWithinRange(100.0),
+                stepAdvanceCondition: stepAdvanceManual(),
+                arrivalStepAdvanceCondition: stepAdvanceManual(),
+                routeDeviationTracking: .staticThreshold(
+                    minimumHorizontalAccuracy: 20,
+                    maxAcceptableDeviation: 30
+                ),
+                snappedLocationCourseFiltering: .raw
+            ),
+            networkSession: MockURLSession()
+        )
+        let delegate = DeviationDelegate()
+        core.delegate = delegate
+        defer { core.stopNavigation() }
+
+        try core.startNavigation(route: route)
+        locationProvider.lastLocation = firstFix
+        await waitForStateUpdate()
+        XCTAssertEqual(core.state?.currentDeviation, .noDeviation)
+
+        for step in steps.dropFirst() {
+            core.advanceToNextStep()
+            await waitForStateUpdate()
+            XCTAssertEqual(core.state?.currentStep, step)
+            guard case .deviation(kind: .completelyOffRoute(_))? = core.state?.currentDeviation else {
+                return XCTFail("Expected deviation relative to the new step")
+            }
+            XCTAssertEqual(delegate.corrections, 0)
+        }
+
+        // A real update at the same coordinate can still request correction.
+        var secondFix = firstFix
+        secondFix.timestamp = firstFix.timestamp.addingTimeInterval(1)
+        locationProvider.lastLocation = secondFix
+        await waitForStateUpdate()
+        XCTAssertEqual(delegate.corrections, 1)
+    }
+
     /// NOTE: This test mirrors the iOS code sample in guide/src/session-recording.md.
     /// If the recording API surface changes here, update the guide accordingly and
     /// re-run `mdbook build` from `guide/`.

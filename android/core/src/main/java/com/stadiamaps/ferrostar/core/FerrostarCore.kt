@@ -355,7 +355,7 @@ class FerrostarCore(
     if (session != null && location != null) {
       _navState.value?.let {
         val newState = session.advanceToNextStep(state = it)
-        handleStateUpdate(newState, location)
+        handleStateUpdate(newState, location, isManualAdvance = true)
 
         _navState.update { newState }
         _state.update { currentState ->
@@ -389,11 +389,17 @@ class FerrostarCore(
    * This is where reactions are triggered in response to a state change (ex: initiating
    * recalculation as the user goes off route).
    */
-  private fun handleStateUpdate(newState: NavState, location: UserLocation) {
+  private fun handleStateUpdate(
+      newState: NavState,
+      location: UserLocation,
+      isManualAdvance: Boolean = false,
+  ) {
     val tripState = newState.tripState
     if (tripState is TripState.Navigating) {
       val deviation = tripState.deviation
-      if (deviation is RouteDeviation.Deviation) {
+      // A manual skip republishes the cached fix against the new step.
+      // Wait for a location update before acting on its deviation.
+      if (!isManualAdvance && deviation is RouteDeviation.Deviation) {
         if (
             !_routeRequestInFlight && // We can't have a request in flight already
                 hasWaitedMinimumRecalculationDelay(
