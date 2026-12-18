@@ -25,7 +25,7 @@
     "@react-navigation/bottom-tabs": "^7.15.5",
     "@react-navigation/elements": "^2.9.40",
     "@react-navigation/native": "^7.1.33",
-    "@stadiamaps/api": "^9.1.0",
+    "@stadiamaps/api": "^10.0.0",
     "@stadiamaps/ferrostar-core-react-native": "*",
     "@stadiamaps/ferrostar-maplibre-react-native": "*",
     "@stadiamaps/ferrostar-uniffi-react-native": "*",

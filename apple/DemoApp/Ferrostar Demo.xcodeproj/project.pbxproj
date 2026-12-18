@@ -652,7 +652,7 @@
 			repositoryURL = "https://github.com/stadiamaps/swiftui-autocomplete-search.git";
 			requirement = {
 				kind = exactVersion;
-				version = 4.0.0;
+				version = 5.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
