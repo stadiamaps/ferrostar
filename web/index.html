@@ -237,7 +237,10 @@ See https://stadiamaps.github.io/ferrostar/vendors.html for more info on basemap
         // Create a search control.
         const searchBox = new MapLibreSearchControl({
           onResultSelected: async (feature) => {
-            const coordinates = feature.geometry.coordinates;
+            const coordinates = feature.geometry?.coordinates;
+            if (!coordinates) {
+              return;
+            }
             const waypoints = [
               {
                 coordinate: { lat: coordinates[1], lng: coordinates[0] },

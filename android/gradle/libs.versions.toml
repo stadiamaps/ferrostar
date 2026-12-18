@@ -27,7 +27,7 @@ mockk = "1.14.11"
 turbine = "1.2.1"
 mavenPublish = "0.36.0"
 material = "1.13.0"
-stadiaAutocompleteSearch = "3.0.0"
+stadiaAutocompleteSearch = "4.0.0"
 
 [libraries]
 desugar_jdk_libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar_jdk_libs" }
