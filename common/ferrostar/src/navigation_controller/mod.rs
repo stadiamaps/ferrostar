@@ -299,6 +299,7 @@ impl NavigationController {
             TripState::Navigating {
                 remaining_steps,
                 ref remaining_waypoints,
+                deviation: previous_deviation,
                 summary,
                 ..
             } => {
@@ -315,20 +316,22 @@ impl NavigationController {
                     WaypointAdvanceResult::Changed(new_waypoints) => new_waypoints,
                 };
 
-                let deviation = self
-                    .config
-                    .route_deviation_tracking
-                    .check_route_deviation(&self.route, &state.trip_state());
-
                 let is_arriving = remaining_steps.len() <= 2;
-                let intermediate_trip_state = self.create_intermediate_trip_state(
+                let mut intermediate_trip_state = self.create_intermediate_trip_state(
                     state.trip_state(),
                     location,
                     current_step,
                     remaining_steps,
                     remaining_waypoints,
-                    deviation,
+                    RouteDeviation::NoDeviation,
                 );
+                // Custom detectors can read the previous deviation from the trip state.
+                if let TripState::Navigating { deviation, .. } = &mut intermediate_trip_state {
+                    *deviation = previous_deviation;
+                }
+                // Check deviation for the new location, not the previous one,
+                // since the step advance condition below depends on it.
+                let intermediate_trip_state = self.update_deviation(intermediate_trip_state);
 
                 // Get the step advance condition result.
                 let step_advance_result = if is_arriving {
@@ -350,7 +353,12 @@ impl NavigationController {
                     let updated_state = self.advance_to_next_step(intermediate_nav_state);
 
                     return if is_arriving {
-                        ControlFlow::Break(updated_state)
+                        // This location will not be evaluated again,
+                        // so replace the deviation from the step we just left.
+                        ControlFlow::Break(NavState::new(
+                            self.update_deviation(updated_state.trip_state()),
+                            updated_state.step_advance_condition(),
+                        ))
                     } else {
                         // Evaluate the same location against the next step ("speed run" behavior)
                         ControlFlow::Continue(updated_state)
@@ -364,6 +372,37 @@ impl NavigationController {
                 ControlFlow::Break(state.clone())
             }
         }
+    }
+
+    /// Checks route deviation against the given trip state and stores the result in it.
+    ///
+    /// Instructions are suppressed when the user is completely off the route,
+    /// for the reason explained in `create_intermediate_trip_state`.
+    fn update_deviation(&self, mut trip_state: TripState) -> TripState {
+        if !matches!(trip_state, TripState::Navigating { .. }) {
+            return trip_state;
+        }
+
+        let new_deviation = self
+            .config
+            .route_deviation_tracking
+            .check_route_deviation(&self.route, &trip_state);
+
+        if let TripState::Navigating {
+            deviation,
+            visual_instruction,
+            spoken_instruction,
+            ..
+        } = &mut trip_state
+        {
+            *deviation = new_deviation;
+            if new_deviation.is_completely_off_route() {
+                *visual_instruction = None;
+                *spoken_instruction = None;
+            }
+        }
+
+        trip_state
     }
 
     /// Create an intermediate trip state with updated values,
@@ -568,17 +607,21 @@ impl JsNavigationController {
 mod tests {
     use super::step_advance::StepAdvanceCondition;
     use super::*;
+    use crate::deviation_detection::RouteDeviationTracking;
     use crate::navigation_controller::step_advance::conditions::{
-        DistanceEntryAndExitCondition, DistanceToEndOfStepCondition,
+        DeviationCalculationPolicy, DistanceEntryAndExitCondition, DistanceFromStepCondition,
+        DistanceToEndOfStepCondition,
     };
     use crate::navigation_controller::test_helpers::{
-        get_test_navigation_controller_config, nav_controller_insta_settings,
+        gen_dummy_route_step, gen_route_from_steps, get_test_navigation_controller_config,
+        nav_controller_insta_settings,
     };
     use crate::routing_adapters::osrm::models::OsrmWaypointProperties;
     use crate::simulation::{
         LocationBias, advance_location_simulation, location_simulation_from_route,
     };
-    use crate::test_utils::{TestRoute, redact_properties};
+    use crate::test_utils::{TestRoute, make_user_location, redact_properties};
+    use geo::coord;
     use std::sync::Arc;
 
     fn test_full_route_state_snapshot(
@@ -641,6 +684,73 @@ mod tests {
         }
 
         (controller, states)
+    }
+
+    /// Builds a controller for a straight route along the equator (each step is about 111 m)
+    /// that is off route at 30 m and advances at 35 m from the current step.
+    fn controller_advancing_by_distance_from_step(step_count: u8) -> NavigationController {
+        let steps = (0..step_count)
+            .map(|i| {
+                let start = f64::from(i) * 0.001;
+                gen_dummy_route_step(start, 0.0, start + 0.001, 0.0)
+            })
+            .collect();
+        let condition = Arc::new(DistanceFromStepCondition {
+            distance: 35,
+            minimum_horizontal_accuracy: 20,
+            calculation_policy: DeviationCalculationPolicy::WhileOnRoute,
+        });
+        NavigationController::new(
+            gen_route_from_steps(steps),
+            NavigationControllerConfig {
+                route_deviation_tracking: RouteDeviationTracking::StaticThreshold {
+                    minimum_horizontal_accuracy: 20,
+                    max_acceptable_deviation: 30.0,
+                },
+                arrival_step_advance_condition: condition.clone(),
+                ..get_test_navigation_controller_config(condition)
+            },
+        )
+    }
+
+    /// Regression test for <https://github.com/stadiamaps/ferrostar/issues/739>.
+    #[test]
+    fn leaving_route_in_one_update_does_not_advance_step() {
+        let controller = controller_advancing_by_distance_from_step(3);
+        let on_route = make_user_location(coord!(x: 0.0005, y: 0.0), 5.0);
+        // About 44 m to the side: past both thresholds in a single update.
+        let off_route = make_user_location(coord!(x: 0.0005, y: 0.0004), 5.0);
+
+        let state = controller.get_initial_state(on_route);
+        let trip_state = controller
+            .update_user_location(off_route, state)
+            .trip_state();
+
+        assert_eq!(
+            trip_state.current_step().unwrap().geometry,
+            controller.route.steps[0].geometry
+        );
+        assert!(trip_state.deviation().unwrap().is_completely_off_route());
+    }
+
+    /// The final step is not re-evaluated after an advance,
+    /// so make sure that it doesn't inherit the deviation from the step before it.
+    #[test]
+    fn advancing_to_final_step_does_not_report_stale_deviation() {
+        let controller = controller_advancing_by_distance_from_step(2);
+        let on_first_step = make_user_location(coord!(x: 0.0005, y: 0.0), 5.0);
+        let on_final_step = make_user_location(coord!(x: 0.0015, y: 0.0), 5.0);
+
+        let state = controller.get_initial_state(on_first_step);
+        let trip_state = controller
+            .update_user_location(on_final_step, state)
+            .trip_state();
+
+        assert_eq!(
+            trip_state.current_step().unwrap().geometry,
+            controller.route.steps[1].geometry
+        );
+        assert_eq!(trip_state.deviation(), Some(RouteDeviation::NoDeviation));
     }
 
     // Full simulations for several routes with different settings
@@ -826,18 +936,11 @@ mod tests {
         // Offset by ~0.5° (~55 km) so the location is unambiguously far from every step
         // in the route, regardless of where the route winds. The deviation check scans all
         // remaining steps and returns NoDeviation if the user is close to any of them.
-        //
-        // Note: `update_user_location` computes deviation against the *previous* trip
-        // state's user_location (mod.rs:289), so the deviation flag lags one tick. The
-        // first off-route update therefore still reports NoDeviation; the second flips it
-        // to `Deviation { kind: CompletelyOffRoute }` (the user is 55km from every step),
-        // and that is when instruction suppression activates.
         let off_route_loc = make_user_location(
             coord!(x: start_coord.lng + 0.5, y: start_coord.lat + 0.5),
             5.0,
         );
-        let off_state_lagged = controller.update_user_location(off_route_loc.clone(), initial);
-        let off_state = controller.update_user_location(off_route_loc, off_state_lagged);
+        let off_state = controller.update_user_location(off_route_loc, initial);
         match off_state.trip_state() {
             TripState::Navigating {
                 deviation,
@@ -847,7 +950,7 @@ mod tests {
             } => {
                 assert!(
                     deviation.is_completely_off_route(),
-                    "expected CompletelyOffRoute on second off-route tick, got {deviation:?}"
+                    "expected CompletelyOffRoute on the first off-route update, got {deviation:?}"
                 );
                 assert!(
                     visual_instruction.is_none(),
@@ -861,11 +964,8 @@ mod tests {
             other => panic!("expected Navigating, got {other:?}"),
         };
 
-        // 3. Update back to the on-route location. The first return tick still carries
-        // the lagged CompletelyOffRoute flag (deviation is computed from the previous
-        // user_location, which was off-route), so update twice to clear the lag.
-        let recovered_lagged = controller.update_user_location(on_route_loc.clone(), off_state);
-        let recovered = controller.update_user_location(on_route_loc, recovered_lagged);
+        // 3. Update back to the on-route location.
+        let recovered = controller.update_user_location(on_route_loc, off_state);
         match recovered.trip_state() {
             TripState::Navigating {
                 deviation,
