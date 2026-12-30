@@ -20,6 +20,8 @@ export function LocalizedDurationFormatter(): Formatter {
   const unitStyle: UnitStyle = 'short';
 
   function calculate(durationSeconds: number): CalculatedResult {
+    // Each unit takes only the whole part and leaves the rest to the next one.
+    // Rounding here would count the same time twice: 45 minutes would read "1h 45m".
     let remainingDuration = durationSeconds;
     const result: CalculatedResult = {
       days: 0,
@@ -30,31 +32,28 @@ export function LocalizedDurationFormatter(): Formatter {
 
     // Extract the days from the duration
     if (units.find((u) => u === 'days')) {
-      const days = parseInt(
-        (remainingDuration / (24 * 60 * 60)).toFixed(0),
-        10
-      );
+      const days = Math.floor(remainingDuration / (24 * 60 * 60));
       remainingDuration %= 24 * 60 * 60;
       result.days = days;
     }
 
     // Extract the hours from the duration
     if (units.find((u) => u === 'hours')) {
-      const hours = parseInt((remainingDuration / (60 * 60)).toFixed(0), 10);
+      const hours = Math.floor(remainingDuration / (60 * 60));
       remainingDuration %= 60 * 60;
       result.hours = hours;
     }
 
     // Extract the minutes from the duration
     if (units.find((u) => u === 'minutes')) {
-      const minutes = parseInt((remainingDuration / 60).toFixed(0), 10);
+      const minutes = Math.floor(remainingDuration / 60);
       remainingDuration %= 60;
       result.minutes = minutes;
     }
 
     // Extract the seconds from the duration
     if (units.find((u) => u === 'seconds')) {
-      const seconds = parseInt(remainingDuration.toFixed(0), 10);
+      const seconds = Math.floor(remainingDuration);
       result.seconds = seconds;
     }
 
@@ -96,9 +95,16 @@ export function LocalizedDurationFormatter(): Formatter {
 
   function format(input: number): string {
     const durationRecord = calculate(input);
+    const nonZeroUnits = Object.entries(durationRecord).filter(
+      (it) => it[1] > 0
+    );
 
-    return Object.entries(durationRecord)
-      .filter((it) => it[1] > 0)
+    // Under one second, show "0s" rather than an empty string.
+    if (nonZeroUnits.length === 0) {
+      return `0${getUnitString('seconds', 0)}`;
+    }
+
+    return nonZeroUnits
       .flatMap((it) => `${it[1]}${getUnitString(it[0] as DurationUnit, it[1])}`)
       .join(' ');
   }
