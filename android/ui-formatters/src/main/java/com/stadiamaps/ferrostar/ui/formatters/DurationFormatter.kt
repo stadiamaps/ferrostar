@@ -85,9 +85,18 @@ class LocalizedDurationFormatter(
 
   override fun format(durationSeconds: Double): String {
     val durationMap = calculate(durationSeconds)
+    val nonZeroUnits = durationMap.entries.filter { it.value > 0 }
 
-    return durationMap.entries
-        .filter { it.value > 0 }
-        .joinToString(separator = " ") { "${it.value}${getUnitString(it.key, it.value)}" }
+    // Less than one of the smallest unit is left.
+    // Show it as zero ("0m", like the iOS formatter) rather than as an empty string.
+    // The map is ordered from the largest unit to the smallest.
+    if (nonZeroUnits.isEmpty()) {
+      val smallestUnit = durationMap.keys.lastOrNull() ?: return ""
+      return "0${getUnitString(smallestUnit, 0)}"
+    }
+
+    return nonZeroUnits.joinToString(separator = " ") {
+      "${it.value}${getUnitString(it.key, it.value)}"
+    }
   }
 }
