@@ -13,8 +13,8 @@ use crate::navigation_controller::models::{
 };
 use crate::{
     algorithms::{
-        advance_step, apply_snapped_course, calculate_trip_progress,
-        index_of_closest_segment_origin, snap_user_location_to_line,
+        advance_step, apply_snapped_course, closest_segment_index, snap_user_location_to_line,
+        trip_progress_at_segment,
     },
     deviation_detection::RouteDeviation,
     models::{Route, RouteStep, UserLocation, Waypoint},
@@ -118,12 +118,13 @@ impl Navigator for NavigationController {
         // TODO: We could move this to the Route struct or NavigationController directly to only calculate it once.
         let current_step_linestring = current_route_step.get_linestring();
         let (current_step_geometry_index, snapped_user_location) =
-            self.snap_user_to_line(location, &current_step_linestring);
+            self.snap_user_to_line(location, &current_step_linestring, None);
 
-        let progress = calculate_trip_progress(
+        let progress = trip_progress_at_segment(
             &snapped_user_location.into(),
             &current_step_linestring,
             &remaining_steps,
+            current_step_geometry_index,
         );
 
         let visual_instruction = current_route_step
@@ -391,13 +392,20 @@ impl NavigationController {
             TripState::Navigating {
                 user_location: previous_user_location,
                 snapped_user_location: previous_snapped_user_location,
+                current_step_geometry_index: previous_index,
+                remaining_steps: previous_steps,
                 summary: previous_summary,
                 ..
             } => {
-                // Find the nearest point on the route line
+                // Advancing removes the first step. Its indices have no meaning
+                // on the next step, even if the two geometries overlap.
+                let same_step = previous_steps.len() == remaining_steps.len();
                 let current_step_linestring = current_step.get_linestring();
-                let (current_step_geometry_index, snapped_user_location) =
-                    self.snap_user_to_line(current_user_location, &current_step_linestring);
+                let (current_step_geometry_index, snapped_user_location) = self.snap_user_to_line(
+                    current_user_location,
+                    &current_step_linestring,
+                    if same_step { previous_index } else { None },
+                );
 
                 // Update trip summary with accumulated distance
                 let updated_summary = previous_summary.update(
@@ -407,10 +415,11 @@ impl NavigationController {
                     &snapped_user_location,
                 );
 
-                let progress = calculate_trip_progress(
+                let progress = trip_progress_at_segment(
                     &snapped_user_location.into(),
                     &current_step_linestring,
                     &remaining_steps,
+                    current_step_geometry_index,
                 );
 
                 // Visual + spoken instructions are derived from the *snapped* distance to
@@ -470,13 +479,14 @@ impl NavigationController {
         &self,
         location: UserLocation,
         line: &LineString,
+        previous_index: Option<u64>,
     ) -> (Option<u64>, UserLocation) {
         // Snap the user's latitude and longitude to the line.
         let snapped_user_location = snap_user_location_to_line(location, line);
 
         // Get the index of the closest segment origin to the snapped user location.
         let current_step_geometry_index =
-            index_of_closest_segment_origin(snapped_user_location, line);
+            closest_segment_index(&snapped_user_location.into(), line, previous_index);
 
         // Snap the user's course to the line if the configuration specifies it.
         let snapped_with_course: UserLocation = match &self.config.snapped_location_course_filtering
@@ -682,6 +692,74 @@ mod tests {
                     ".**.remaining_waypoints[].properties" => insta::dynamic_redaction(redact_properties::<OsrmWaypointProperties>),
                 });
         });
+    }
+
+    #[test]
+    fn repeated_crossing_uses_the_previous_segment_only_within_the_same_step() {
+        use crate::deviation_detection::RouteDeviationTracking;
+        use crate::navigation_controller::models::CourseFiltering;
+        use crate::navigation_controller::step_advance::conditions::ManualStepCondition;
+        use crate::navigation_controller::test_helpers::{
+            gen_route_from_steps, gen_route_step_with_coords,
+        };
+        use crate::test_utils::make_user_location;
+        use approx::assert_abs_diff_eq;
+        use geo::coord;
+
+        // Cross the origin eastbound, loop around the block, then cross southbound.
+        let crossing = coord!(x: 0.0, y: 0.0);
+        let step = gen_route_step_with_coords(vec![
+            coord!(x: -0.001, y: 0.0),
+            crossing,
+            coord!(x: 0.001, y: 0.0),
+            coord!(x: 0.001, y: 0.001),
+            coord!(x: 0.0, y: 0.001),
+            crossing,
+            coord!(x: 0.0, y: -0.001),
+        ]);
+        let route = gen_route_from_steps(vec![step.clone(), step]);
+        let config = NavigationControllerConfig {
+            route_deviation_tracking: RouteDeviationTracking::None,
+            snapped_location_course_filtering: CourseFiltering::SnapToRoute,
+            arrival_step_advance_condition: Arc::new(ManualStepCondition),
+            ..get_test_navigation_controller_config(Arc::new(ManualStepCondition))
+        };
+        let controller = create_navigator(route, config, false);
+        let at = |x, y| make_user_location(coord!(x: x, y: y), 3.0);
+        let check = |state: &NavState, expected_index, metres, bearing| {
+            let TripState::Navigating {
+                current_step_geometry_index,
+                snapped_user_location,
+                progress,
+                ..
+            } = state.trip_state()
+            else {
+                panic!("expected navigation to continue");
+            };
+            assert_eq!(current_step_geometry_index, Some(expected_index));
+            assert_abs_diff_eq!(progress.distance_to_next_maneuver, metres, epsilon = 0.01);
+            assert_eq!(
+                snapped_user_location.course_over_ground.unwrap().degrees,
+                bearing
+            );
+        };
+
+        let mut state = controller.get_initial_state(at(-0.001, 0.0));
+        state = controller.update_user_location(at(0.0, 0.0), state);
+        check(&state, 0, 555.98, 90);
+        state = controller.update_user_location(at(0.0, 0.0001), state);
+        check(&state, 4, 122.31, 180);
+        state = controller.update_user_location(at(0.0, 0.0), state);
+        check(&state, 4, 111.20, 180);
+
+        let advanced = controller.advance_to_next_step(state.clone());
+        check(&advanced, 0, 555.98, 90);
+
+        state = controller.update_user_location(at(0.0, -0.0001), state);
+        check(&state, 5, 100.08, 180);
+        // History must not prevent a real move back onto an earlier segment.
+        state = controller.update_user_location(at(-0.0001, 0.0), state);
+        check(&state, 0, 567.09, 90);
     }
 
     #[test]
