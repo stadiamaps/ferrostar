@@ -36,22 +36,26 @@ use crate::test_utils::{arb_coord, arb_user_loc, make_user_location};
 /// The maximum value returned is *one less than* the last coordinate index into `line`.
 /// Returns [`None`] if `line` contains fewer than two coordinates.
 pub fn index_of_closest_segment_origin(location: UserLocation, line: &LineString) -> Option<u64> {
-    let point = Point::from(location.coordinates);
+    closest_segment_index(&location.into(), line, None)
+}
 
+/// At a crossing, prefer the segment nearest the previous index on this step.
+/// Distance always wins over history, so a user can still backtrack.
+pub(crate) fn closest_segment_index(
+    point: &Point,
+    line: &LineString,
+    previous_index: Option<u64>,
+) -> Option<u64> {
     line.lines()
-        // Iterate through all segments of the line
         .enumerate()
-        // Find the line segment closest to the user's location
-        .min_by(|(_, line_segment_1), (_, line_segment_2)| {
-            // Note: lines don't implement haversine distances
-            // In case you're tempted to say that this looks like cross track distance,
-            // note that the Line type here is actually a line *segment*,
-            // and we actually want to find the closest segment, not the closest mathematical line.
-            let dist1 = Euclidean.distance(line_segment_1, &point);
-            let dist2 = Euclidean.distance(line_segment_2, &point);
-            dist1.total_cmp(&dist2)
+        .map(|(index, segment)| (index as u64, Euclidean.distance(&segment, point)))
+        .min_by(|(a, da), (b, db)| {
+            da.total_cmp(db).then_with(|| {
+                let previous = previous_index.unwrap_or(0);
+                a.abs_diff(previous).cmp(&b.abs_diff(previous))
+            })
         })
-        .map(|(index, _)| index as u64)
+        .map(|(index, _)| index)
 }
 
 /// Get the bearing to the next point on the `LineString`.
@@ -244,60 +248,23 @@ pub(crate) fn advance_step(remaining_steps: &[RouteStep]) -> StepAdvanceStatus {
     }
 }
 
-/// Computes the distance that a point lies along a linestring,
-/// assuming that units are latitude and longitude for the geometries.
-///
-/// The result is given in meters.
-/// The result may be [`None`] in case of invalid input such as infinite floats.
-fn distance_along(point: &Point, linestring: &LineString) -> Option<f64> {
-    let total_length = Haversine.length(linestring);
-    if total_length == 0.0 {
-        return Some(0.0);
-    }
-
-    let (_, _, traversed) = linestring.lines().try_fold(
-        (0f64, f64::INFINITY, 0f64),
-        |(cum_length, closest_dist_to_point, traversed), segment| {
-            // Convert to a LineString so we get haversine ops
-            let segment_linestring = LineString::from(segment);
-
-            // Compute distance to the line (sadly Euclidean only; no haversine_distance in GeoRust
-            // but this is probably OK for now)
-            let segment_distance_to_point = Euclidean.distance(&segment, point);
-            // Compute total segment length in meters
-            let segment_length = Haversine.length(&segment_linestring);
-
-            if segment_distance_to_point < closest_dist_to_point {
-                let segment_fraction = segment.line_locate_point(point)?;
-                Some((
-                    cum_length + segment_length,
-                    segment_distance_to_point,
-                    cum_length + segment_fraction * segment_length,
-                ))
-            } else {
-                Some((
-                    cum_length + segment_length,
-                    closest_dist_to_point,
-                    traversed,
-                ))
-            }
-        },
-    )?;
-    Some(traversed)
-}
-
-/// Computes the distance between a location and the end of the current route step.
-/// We assume that input location is pre-snapped to route step's linestring,
-/// and that travel is proceeding along the route (not straight line distance).
-///
-/// The result may be [`None`] in case of invalid input such as infinite floats.
+/// Measure progress on the segment used for the course and annotations.
+/// Projecting onto the whole step again could pick a different visit to a crossing.
 fn travel_distance_to_end_of_step(
     snapped_location: &Point,
     current_step_linestring: &LineString,
+    segment_index: Option<u64>,
 ) -> Option<f64> {
-    let step_length = Haversine.length(current_step_linestring);
-    distance_along(snapped_location, current_step_linestring)
-        .map(|traversed| step_length - traversed)
+    let mut length = 0.0;
+    let mut traversed = 0.0;
+    for (index, segment) in current_step_linestring.lines().enumerate() {
+        let segment_length = Haversine.length(&segment);
+        if Some(index as u64) == segment_index {
+            traversed = length + segment.line_locate_point(snapped_location)? * segment_length;
+        }
+        length += segment_length;
+    }
+    Some(length - traversed)
 }
 
 /// Calculates the distance (in meters) between two user locations.
@@ -318,6 +285,21 @@ pub fn calculate_trip_progress(
     current_step_linestring: &LineString,
     remaining_steps: &[RouteStep],
 ) -> TripProgress {
+    let index = closest_segment_index(snapped_location, current_step_linestring, None);
+    trip_progress_at_segment(
+        snapped_location,
+        current_step_linestring,
+        remaining_steps,
+        index,
+    )
+}
+
+pub(crate) fn trip_progress_at_segment(
+    snapped_location: &Point,
+    current_step_linestring: &LineString,
+    remaining_steps: &[RouteStep],
+    segment_index: Option<u64>,
+) -> TripProgress {
     let Some(current_step) = remaining_steps.first() else {
         return TripProgress {
             distance_to_next_maneuver: 0.0,
@@ -329,7 +311,7 @@ pub fn calculate_trip_progress(
 
     // Calculate the distance and duration till the end of the current route step.
     let distance_to_next_maneuver =
-        travel_distance_to_end_of_step(snapped_location, current_step_linestring)
+        travel_distance_to_end_of_step(snapped_location, current_step_linestring, segment_index)
             .unwrap_or(current_step.distance);
 
     // This could be improved with live traffic data along the route.
